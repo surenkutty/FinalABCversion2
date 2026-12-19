@@ -1,5 +1,5 @@
 ﻿#property strict
-#property version "1.11"
+#property version "1.12"
 #property description "FractalABC: BE at 1R, TP2 at 2R, monthly profit limit"
 #include <Trade/Trade.mqh>
 #ifndef FRACTAL_TYPES_MQH
@@ -910,7 +910,8 @@ input bool ShowEvents=false;
 input bool ShowPreTapAudit=true;
 input double RiskPerTradeUSD=100.0;
 input double TP2_RR=2.0;
-input bool EnableMonthlyProfitLimit=true;
+// input bool EnableMonthlyProfitLimit=true; // Temporarily paused for full backtests.
+const bool EnableMonthlyProfitLimit=false;
 input double MonthlyProfitTarget=150.0;
 input ulong MagicBase=26012000;
 input int MaxDeviationPoints=20;
