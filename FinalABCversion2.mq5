@@ -1,6 +1,6 @@
 ﻿#property strict
 #property version "1.12"
-#property description "FractalABC: BE at 1R, full TP at 2R, 150 monthly profit limit"
+#property description "FractalABC: 3% balance risk, BE at 1R, full TP at 2R"
 #include <Trade/Trade.mqh>
 #ifndef FRACTAL_TYPES_MQH
 #define FRACTAL_TYPES_MQH
@@ -592,25 +592,6 @@ double FTickAligned(const double price,const int direction)
    return NormalizeDouble((direction<0?MathFloor(units+1e-9):MathCeil(units-1e-9))*tick,_Digits);
   }
 
-double FUSDBudgetInAccount(const double usd)
-  {
-   string account=AccountInfoString(ACCOUNT_CURRENCY);
-   if(account=="USD") return usd;
-   for(int i=0;i<SymbolsTotal(false);i++)
-     {
-      string cross=SymbolName(i,false);
-      string base=SymbolInfoString(cross,SYMBOL_CURRENCY_BASE);
-      string profit=SymbolInfoString(cross,SYMBOL_CURRENCY_PROFIT);
-      if(!((base=="USD" && profit==account)||(base==account && profit=="USD"))) continue;
-      if(!SymbolSelect(cross,true)) continue;
-      MqlTick tick;if(!SymbolInfoTick(cross,tick)) continue;
-      if(base=="USD" && tick.bid>0) return usd*tick.bid;
-      if(profit=="USD" && tick.ask>0) return usd/tick.ask;
-     }
-   Print("Risk conversion unavailable: USD to ",account);
-   return 0;
-  }
-
 double FMoneyRisk(const ENUM_ORDER_TYPE side,const double volume,const double entry,const double sl)
   {
    double result=0;
@@ -665,7 +646,7 @@ bool FPositionBlocksEntry(const ulong magic)
    return false;
   }
 
-bool FOpenSignal(FSetup &s,const double riskUSD,const double tp2RR,
+bool FOpenSignal(FSetup &s,const double riskPercent,const double tp2RR,
                  const ulong magicBase,const int deviation)
   {
    if(FMonthlyEntryBlocked())
@@ -681,7 +662,9 @@ bool FOpenSignal(FSetup &s,const double riskUSD,const double tp2RR,
    if(riskDist<=0) { Print("Entry skipped: SL invalid at market price");return false; }
    double tp=FTickAligned(entry+dir*riskDist*tp2RR,dir);
    if(!FStopsAllowed(dir,entry,sl,tp)) { Print("Entry skipped: broker stop level");return false; }
-   double budget=FUSDBudgetInAccount(riskUSD);
+   double balance=AccountInfoDouble(ACCOUNT_BALANCE);
+   double budget=balance*riskPercent/100.0;
+   if(balance<=0 || budget<=0) { Print("Entry skipped: invalid balance risk budget");return false; }
    double volume=FVolumeForRisk(side,entry,sl,budget);
    if(volume<=0) { Print("Entry skipped: no risk-compliant volume (or insufficient margin)");return false; }
    g_trade.SetExpertMagicNumber(magicBase+(ulong)s.id);
@@ -721,9 +704,9 @@ bool FOpenSignal(FSetup &s,const double riskUSD,const double tp2RR,
          return false;
         }
      }
-   PrintFormat("OPEN id=%I64u %s %s entry=%.*f SL=%.*f distPts=%.1f riskUSD=%.2f lots=%.8f estRiskAccount=%.2f TP2=%.*f BE=no",
+   PrintFormat("OPEN id=%I64u %s %s entry=%.*f SL=%.*f distPts=%.1f balance=%.2f riskPercent=%.2f riskBudgetAccount=%.2f lots=%.8f estRiskAccount=%.2f TP2=%.*f BE=no",
                ticket,_Symbol,dir==1?"BUY":"SELL",_Digits,actualEntry,_Digits,actualSL,
-               MathAbs(actualEntry-actualSL)/_Point,riskUSD,actualVolume,actualRisk,
+                MathAbs(actualEntry-actualSL)/_Point,balance,riskPercent,budget,actualVolume,actualRisk,
                _Digits,actualTP);
    return true;
   }
@@ -908,9 +891,9 @@ input bool ShowTradeLevels=true;
 input bool ShowDashboard=true;
 input bool ShowEvents=false;
 input bool ShowPreTapAudit=true;
-input double RiskPerTradeUSD=100.0;
+input double RiskPerTradePercent=3.0;
 const double TP2_RR=2.0; // Full-position take profit; no intermediate profit close.
-const bool EnableMonthlyProfitLimit=true;
+const bool EnableMonthlyProfitLimit=false;
 const double MonthlyProfitTarget=150.0;
 input ulong MagicBase=26012000;
 input int MaxDeviationPoints=20;
@@ -1116,7 +1099,7 @@ void FResetEA()
 
 int OnInit()
   {
-   if(RiskPerTradeUSD<=0 || TP2_RR<=1.0 || MagicBase>ULONG_MAX-2 ||
+   if(RiskPerTradePercent<=0 || RiskPerTradePercent>100.0 || TP2_RR<=1.0 || MagicBase>ULONG_MAX-2 ||
       (EnableMonthlyProfitLimit && MonthlyProfitTarget<=0) ||
       SwingStrength<1 || SwingStrength>10 || MaxAreas<10 || MaxAreas>150 ||
       MinGapTicks<1 || MaxDeviationPoints<0)
@@ -1188,7 +1171,7 @@ void FProcessEA(const MqlRates &bars[],const int i,const int total,const bool re
          // The first tick of the next M5 bar can arrive more than 60 seconds
          // late on a quiet symbol. Only reject a genuinely missed bar.
          if(i==total-2 && bars[total-1].time==bars[i].time+300)
-            opened=FOpenSignal(g_setups[k],RiskPerTradeUSD,TP2_RR,MagicBase,MaxDeviationPoints);
+            opened=FOpenSignal(g_setups[k],RiskPerTradePercent,TP2_RR,MagicBase,MaxDeviationPoints);
          else Print("Stale signal skipped: ",TimeToString(bars[i].time));
          if(opened)
            {
